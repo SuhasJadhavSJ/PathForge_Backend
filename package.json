@@ -8,6 +8,9 @@
   "dev": "nodemon index.js",
   "seed:public": "node seedPublicRoadmaps.js"
 },
+"engines": {
+  "node": "24.x"
+},
   "keywords": [],
   "author": "",
   "license": "ISC",
