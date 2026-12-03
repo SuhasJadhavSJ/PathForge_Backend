@@ -1,7 +1,10 @@
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
 
 import { GoogleGenAI } from "@google/genai";
+
+import {
+  validateRoadmapJSON,
+} from "../middleware/roadmapValidation.js";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -10,31 +13,47 @@ const ai = new GoogleGenAI({
 export async function callAI(prompt) {
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      model: process.env.GEMINI_MODEL,
+
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: prompt,
+            },
+          ],
+        },
+      ],
+
+      config: {
+        responseMimeType: "application/json",
+        maxOutputTokens: 8192,
+      },
     });
 
-    // Extract the text (NEW SDK FORMAT)
-    const text =
-      response.candidates?.[0]?.content?.parts?.[0]?.text ||
-      "";
+    const text = response.text;
 
     if (!text) {
-      throw new Error("Gemini returned empty response.");
+      throw new Error("Empty AI response.");
     }
 
-    // Extract clean JSON
-    const jsonStart = text.indexOf("{");
-    const jsonEnd = text.lastIndexOf("}");
+    const roadmap = JSON.parse(text);
 
-    if (jsonStart === -1 || jsonEnd === -1) {
-      throw new Error("Gemini returned invalid JSON.");
+    if (!validateRoadmapJSON(roadmap)) {
+      console.error(
+        "AI schema validation failed:",
+        validateRoadmapJSON.errors
+      );
+
+      throw new Error("Invalid AI roadmap structure.");
     }
 
-    return JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+    return roadmap;
 
-  } catch (err) {
-    console.error("❌ Gemini API Error:", err);
-    throw err;
+  } catch (error) {
+    console.error("Gemini API error:", error.message);
+
+    throw new Error("Unable to generate roadmap.");
   }
 }

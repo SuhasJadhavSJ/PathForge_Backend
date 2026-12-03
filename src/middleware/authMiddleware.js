@@ -1,30 +1,53 @@
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 
-export function authMiddleware(req, res, next) {
+export const authMiddleware = (req, res, next) => {
   try {
-    // 1. Read Authorization header
-    const authHeader = req.headers.authorization;
+    const authorization = req.headers.authorization;
 
-    if (!authHeader) {
-      return res.status(401).json({ message: "No token provided" });
+    if (!authorization) {
+      return res.status(401).json({
+        message: "Authentication required.",
+      });
     }
 
-    // 2. Extract token — format: "Bearer tokenhere"
-    const token = authHeader.split(" ")[1];
+    const parts = authorization.split(" ");
 
-    if (!token) {
-      return res.status(401).json({ message: "Invalid token format" });
+    if (
+      parts.length !== 2 ||
+      parts[0] !== "Bearer" ||
+      !parts[1]
+    ) {
+      return res.status(401).json({
+        message: "Invalid authorization header.",
+      });
     }
 
-    // 3. Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const token = parts[1];
 
-    // 4. Save user info in req.user
-    req.user = { id: decoded.id };
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET,
+      {
+        algorithms: ["HS256"],
+      }
+    );
 
-    // 5. Continue to next middleware or controller
+    if (!mongoose.isObjectIdOrHexString(decoded.id)) {
+      return res.status(401).json({
+        message: "Invalid authentication token.",
+      });
+    }
+
+    req.user = {
+      id: decoded.id,
+    };
+
     next();
-  } catch (error) {
-    return res.status(401).json({ message: "Invalid or expired token" });
+
+  } catch {
+    return res.status(401).json({
+      message: "Invalid or expired authentication token.",
+    });
   }
-}
+};

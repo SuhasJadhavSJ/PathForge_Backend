@@ -1,14 +1,27 @@
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
+import { GoogleGenAI } from "@google/genai";
 
-import { GoogleGenerativeAI } from "@google/generative-ai";
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+});
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+async function testAI() {
+  try {
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_MODEL,
+      contents: "Return a JSON object with a status field set to success.",
 
-async function listModels() {
-  const models = await genAI.listModels();
-  console.log("AVAILABLE MODELS FOR YOUR API KEY:\n");
-  models.forEach((model) => console.log(" - " + model.name));
+      config: {
+        responseMimeType: "application/json",
+      },
+    });
+
+    console.log(response.text);
+
+  } catch (error) {
+    console.error("AI Test Failed:", error.message);
+    process.exitCode = 1;
+  }
 }
 
-listModels();
+testAI();

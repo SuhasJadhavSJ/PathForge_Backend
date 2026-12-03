@@ -1,20 +1,71 @@
 import express from "express";
-import { generateRoadmap, saveRoadmap, exploreRoadmaps, viewRoadmap } from "../controllers/roadmapController.js";
-import { authMiddleware } from "../middleware/authMiddleware.js";
+
+import {
+  generateRoadmap,
+  saveRoadmap,
+  exploreRoadmaps,
+  viewRoadmap,
+  deleteRoadmap,
+} from "../controllers/roadmapController.js";
+
+import {
+  updateProgress,
+} from "../controllers/progressController.js";
+
+import {
+  authMiddleware,
+} from "../middleware/authMiddleware.js";
+
+import {
+  optionalAuthMiddleware,
+} from "../middleware/optionalAuthMiddleware.js";
+
+import {
+  generationLimiter,
+} from "../middleware/rateLimitMiddleware.js";
+
+import {
+  validateGenerationInput,
+  validateSaveInput,
+} from "../middleware/roadmapValidation.js";
 
 const router = express.Router();
 
-// PUBLIC — anyone can generate a roadmap
-router.post("/generate", generateRoadmap);
+router.post(
+  "/generate",
+  generationLimiter,
+  validateGenerationInput,
+  generateRoadmap
+);
 
-// PROTECTED — only logged-in users can save roadmaps
-router.post("/save", authMiddleware, saveRoadmap);
+router.post(
+  "/save",
+  authMiddleware,
+  validateSaveInput,
+  saveRoadmap
+);
 
+router.get(
+  "/explore",
+  exploreRoadmaps
+);
 
-router.get("/explore", exploreRoadmaps);
+router.get(
+  "/view/:id",
+  optionalAuthMiddleware,
+  viewRoadmap
+);
 
-router.get("/view/:id", viewRoadmap);
+router.patch(
+  "/:id/progress",
+  authMiddleware,
+  updateProgress
+);
 
-
+router.delete(
+  "/:id",
+  authMiddleware,
+  deleteRoadmap
+);
 
 export default router;

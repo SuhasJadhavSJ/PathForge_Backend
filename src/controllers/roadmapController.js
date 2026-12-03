@@ -1,7 +1,7 @@
 import Roadmap from "../models/Roadmap.js";
 import { buildPrompt } from "../utils/promptBuilder.js";
 import { callAI } from "../utils/aiClient.js";
-
+import mongoose from "mongoose";
 
 // -------------------------------
 // 1. GENERATE ROADMAP (anonymous)
@@ -10,29 +10,42 @@ export const generateRoadmap = async (req, res) => {
   try {
     const input = req.body;
 
-    // 1. Build AI prompt from user form input
+    if (
+      !input ||
+      typeof input.subject !== "string" ||
+      !input.subject.trim()
+    ) {
+      return res.status(400).json({
+        message: "A learning domain is required.",
+      });
+    }
+
     const prompt = buildPrompt(input);
 
-    // 2. Call Gemini to generate roadmap JSON
     const roadmapJSON = await callAI(prompt);
 
-    // 3. Save roadmap with userId = null (guest user)
-    const saved = await Roadmap.create({
-      userId: null,
-      subject: input.subject,
-      formInput: input,
-      roadmapJSON,
+    if (
+      !roadmapJSON ||
+      typeof roadmapJSON.title !== "string" ||
+      !Array.isArray(roadmapJSON.modules) ||
+      roadmapJSON.modules.length === 0
+    ) {
+      return res.status(502).json({
+        message: "AI returned an invalid roadmap.",
+      });
+    }
+
+    return res.status(200).json({
+      message: "Roadmap generated successfully",
+      roadmap: roadmapJSON,
     });
 
-    // 4. Send roadmap to frontend
-    return res.json({
-      message: "Roadmap generated",
-      roadmap: roadmapJSON,
-      roadmapId: saved._id,
-    });
   } catch (error) {
-    console.error("❌ Error generating roadmap:", error.message);
-    return res.status(500).json({ message: "Failed to generate roadmap" });
+    console.error("Roadmap generation error:", error.message);
+
+    return res.status(500).json({
+      message: "Failed to generate roadmap.",
+    });
   }
 };
 
@@ -43,22 +56,43 @@ export const generateRoadmap = async (req, res) => {
 export const saveRoadmap = async (req, res) => {
   try {
     const { roadmap, formInput } = req.body;
+
     const userId = req.user.id;
+
+    if (
+      !roadmap ||
+      !formInput ||
+      typeof formInput.subject !== "string" ||
+      !formInput.subject.trim() ||
+      typeof roadmap.title !== "string" ||
+      !Array.isArray(roadmap.modules) ||
+      roadmap.modules.length === 0
+    ) {
+      return res.status(400).json({
+        message: "Invalid roadmap information.",
+      });
+    }
 
     const saved = await Roadmap.create({
       userId,
-      subject: formInput.subject,
+      subject: formInput.subject.trim(),
       formInput,
       roadmapJSON: roadmap,
+      visibility: "private",
+      completedTopics: [],
     });
 
-    return res.json({
+    return res.status(201).json({
       message: "Roadmap saved successfully",
       roadmapId: saved._id,
     });
+
   } catch (error) {
-    console.error("❌ Error saving roadmap:", error.message);
-    return res.status(500).json({ message: "Failed to save roadmap" });
+    console.error("Save roadmap error:", error.message);
+
+    return res.status(500).json({
+      message: "Failed to save roadmap.",
+    });
   }
 };
 
@@ -72,7 +106,9 @@ export const exploreRoadmaps = async (req, res) => {
     const page = parseInt(req.query.page || "1", 10);
     const perPage = Math.min(parseInt(req.query.perPage || "9", 10), 50);
 
-    const filter = {};
+    const filter = {
+  visibility: "public",
+};
 
     // search in title or topics
     if (q) {
@@ -99,7 +135,9 @@ export const exploreRoadmaps = async (req, res) => {
     const total = await Roadmap.countDocuments(filter);
     const totalPages = Math.max(1, Math.ceil(total / perPage));
 
-    const roadmaps = await Roadmap.find(filter)
+    const roadmaps = await Roadmap.find(filter).select(
+  "subject roadmapJSON popularity likes createdAt visibility"
+)
       .sort(sortObj)
       .skip((page - 1) * perPage)
       .limit(perPage)
@@ -114,19 +152,88 @@ export const exploreRoadmaps = async (req, res) => {
 
 export const viewRoadmap = async (req, res) => {
   try {
-    console.log("🔍 VIEW REQUEST ID:", req.params.id);
+    const { id } = req.params;
 
-    const roadmap = await Roadmap.findById(req.params.id);
-    console.log("🔍 VIEW RESULT:", roadmap);
-
-    if (!roadmap) {
-      return res.status(404).json({ message: "Roadmap not found" });
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      return res.status(400).json({
+        message: "Invalid roadmap ID.",
+      });
     }
 
-    return res.json({ roadmap }); // <-- IMPORTANT: wrap in object
-  } catch (err) {
-    console.error("VIEW ERROR:", err);
-    return res.status(500).json({ message: "Server Error" });
+    const roadmap = await Roadmap.findById(id).lean();
+
+    if (!roadmap) {
+      return res.status(404).json({
+        message: "Roadmap not found.",
+      });
+    }
+
+    const isOwner =
+      req.user?.id &&
+      roadmap.userId &&
+      String(roadmap.userId) === String(req.user.id);
+
+    const isPublic =
+      roadmap.visibility === "public";
+
+    if (!isOwner && !isPublic) {
+      return res.status(404).json({
+        message: "Roadmap not found.",
+      });
+    }
+
+    if (!isOwner) {
+      delete roadmap.completedTopics;
+      delete roadmap.formInput;
+      delete roadmap.userId;
+      delete roadmap.lastAccessedAt;
+    }
+
+    return res.json({
+      roadmap,
+      isOwner: Boolean(isOwner),
+    });
+
+  } catch (error) {
+    console.error("View roadmap error:", error.message);
+
+    return res.status(500).json({
+      message: "Failed to load roadmap.",
+    });
+  }
+};
+
+export const deleteRoadmap = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      return res.status(400).json({
+        message: "Invalid roadmap ID.",
+      });
+    }
+
+    const roadmap = await Roadmap.findOneAndDelete({
+      _id: id,
+      userId: req.user.id,
+    });
+
+    if (!roadmap) {
+      return res.status(404).json({
+        message: "Roadmap not found.",
+      });
+    }
+
+    return res.status(200).json({
+      message: "Roadmap deleted successfully.",
+    });
+
+  } catch (error) {
+    console.error("Delete roadmap error:", error.message);
+
+    return res.status(500).json({
+      message: "Failed to delete roadmap.",
+    });
   }
 };
 
